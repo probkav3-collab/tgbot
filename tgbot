@@ -1,0 +1,101 @@
+import asyncio
+import logging
+from aiogram import Bot, Dispatcher, types, F
+from aiogram.filters import Command
+
+# --- НАСТРОЙКИ ---
+TOKEN = "8291226403:AAF_nGo_nnBI3NmEYGTkS0e-qrvNEyekw20"
+ADMIN_ID = 1074341764
+
+logging.basicConfig(level=logging.INFO)
+
+bot = Bot(token=TOKEN)
+dp = Dispatcher()
+
+# --- ХЕНДЛЕРЫ ---
+
+@dp.message(Command("start"))
+async def cmd_start(message: types.Message):
+    if message.from_user.id == ADMIN_ID:
+        await message.answer("Привет, админ! Я готов работать.")
+    else:
+        await message.answer("Привет! Напиши сообщение (или пришли стикер), и я передам его владельцу.")
+
+@dp.message(F.from_user.id == ADMIN_ID)
+async def admin_reply(message: types.Message):
+    """Ответ админа пользователю (текстом или стикером)"""
+    if message.reply_to_message:
+        try:
+            # Получаем текст сообщения, на которое отвечаем (там лежит ID)
+            # Если админ отвечает на стикер, то reply_to_message будет содержать текст "ID: ..."
+            # который мы отправили ботом ранее.
+            original_text = message.reply_to_message.text
+            
+            # Проверка, что мы отвечаем именно на служебное сообщение бота
+            if not original_text or "ID:" not in original_text:
+                await message.answer("Ошибка: нужно отвечать на сообщение с ID пользователя.")
+                return
+
+            # Извлекаем ID из первой строки.
+            user_id_line = original_text.split('\n')[0]
+            user_id = int(user_id_line.split(':')[1].strip())
+
+            # Отправляем ответ пользователю
+            if message.sticker:
+                # Если админ отправил стикер
+                await bot.send_sticker(chat_id=user_id, sticker=message.sticker.file_id)
+                await message.answer("Стикер отправлен!")
+            elif message.text:
+                # Если админ отправил текст
+                await bot.send_message(chat_id=user_id, text=f"Ответ от админа:\n\n{message.text}")
+                await message.answer("Ответ отправлен!")
+            else:
+                await message.answer("Данный тип сообщений пока не поддерживается для ответа.")
+
+        except (ValueError, IndexError):
+            await message.answer("Ошибка! Не могу найти ID пользователя. Убедись, что отвечаешь на сообщение от бота с заголовком 'ID: ...'.")
+        except Exception as e:
+            await message.answer(f"Не удалось отправить (возможно, юзер заблокировал бота): {e}")
+    else:
+        await message.answer("Нажми 'Ответить' (Reply) на сообщение пользователя, чтобы написать ему.")
+
+# Обрабатываем Текст ИЛИ Стикеры от обычных пользователей
+@dp.message(F.text | F.sticker) 
+async def user_message(message: types.Message):
+    """Пересылка сообщения от пользователя админу"""
+    if message.from_user.id == ADMIN_ID:
+        return
+
+    # 1. Достаем юзернейм
+    username = f"@{message.from_user.username}" if message.from_user.username else "Без юзернейма"
+    
+    # 2. Достаем имя
+    full_name = message.from_user.full_name
+
+    # 3. Формируем заголовок с ID (он нужен для функции ответа!)
+    header = (
+        f"ID: {message.from_user.id}\n"
+        f"От: {full_name} ({username})\n"
+        f"------------\n"
+    )
+
+    if message.sticker:
+        # Если прислали стикер:
+        # Сначала отправляем текст с ID, чтобы админ мог на него REPY
+        await bot.send_message(chat_id=ADMIN_ID, text=header + "(Пользователь прислал стикер 👇)")
+        # Следом отправляем сам стикер
+        await bot.send_sticker(chat_id=ADMIN_ID, sticker=message.sticker.file_id)
+    else:
+        # Если прислали текст:
+        forward_text = header + message.text
+        await bot.send_message(chat_id=ADMIN_ID, text=forward_text)
+    
+    # Говорим юзеру, что всё ок
+    await message.answer("Сообщение отправлено!")
+
+# --- ЗАПУСК ---
+async def main():
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
